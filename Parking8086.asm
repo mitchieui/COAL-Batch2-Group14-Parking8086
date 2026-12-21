@@ -110,7 +110,8 @@ TIME_END        DB ':00$'
 
 ; checkout and receipt
 CHECKOUT_TITLE  DB '              PROCESS VEHICLE EXIT & CHECKOUT',13,10,'$'
-RCPT_HDR        DB '--------------------- PARKING RECEIPT ---------------------$'
+RCPT_HDR        DB '---------------- PARKING RECEIPT | SLOT $'
+RCPT_HDR_END    DB ' ----------------$'
 RCPT_ID         DB 13,10,'Ticket ID         ',COLON_CHAR,' $'
 RCPT_PLATE      DB 13,10,'Plate / Owner     ',COLON_CHAR,' $'
 RCPT_TYPE       DB 13,10,'Vehicle Type      ',COLON_CHAR,' $'
@@ -369,6 +370,9 @@ CALCULATE_FEE ENDP
 PRINT_RECEIPT PROC
     LEA DX, RCPT_HDR
     CALL PRINT_STR
+    CALL PRINT_SLOT_NO
+    LEA DX, RCPT_HDR_END
+    CALL PRINT_STR
     LEA DX, RCPT_ID
     CALL PRINT_STR
     MOV AX, TICKET_IDS[DI]
@@ -576,13 +580,19 @@ PRINT_COLUMNS PROC
     RET
 PRINT_COLUMNS ENDP
 
+; the map and receipt both show indexes 0-9 as slots 01-10
+PRINT_SLOT_NO PROC
+    MOV AX, SI
+    INC AX
+    CALL PRINT_TWO
+    RET
+PRINT_SLOT_NO ENDP
+
 ; keep si and di on the same slot after printing a row
 PRINT_SLOT PROC
     MOV DL, ' '
     CALL PRINT_CHAR
-    MOV AX, SI
-    INC AX
-    CALL PRINT_TWO
+    CALL PRINT_SLOT_NO
     CMP TICKET_IDS[DI], 0
     JNE SLOT_ACTIVE
     LEA DX, TXT_VACANT          ; a vacant slot may still hold an old plate
