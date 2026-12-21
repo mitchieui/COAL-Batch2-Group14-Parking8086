@@ -43,6 +43,7 @@ REVENUE_HI      DW 0            ; high 16 bits of the same total revenue
 ; a bad entry hour should leave the slot free   
 IN_BUF          DB INPUT_BUF_CAP DUP(0)
 IN_LEN          DB 0
+SKIP_PAUSE      DB 0            ; a canceled ticket prompt returns directly to the menu
 TMP_ID          DW 0
 TMP_PLATE       DB PLATE_SIZE DUP(' ')
 TMP_TYPE        DB 0
@@ -73,7 +74,7 @@ MENU_HDR        DB '========================================',13,10
                 DB 'Esc clears the current input field.',13,10
                 DB '----------------------------------------',13,10,'$'
 PR_MENU         DB 'Enter Choice: $'
-PR_ID           DB 'Enter Ticket ID (1001-9999): $'
+PR_ID           DB 'Enter Ticket ID (1001-9999, 0 for menu): $'
 PR_PLATE        DB 'Enter Plate / Owner (1-12 chars): $'
 PR_TYPE         DB 'Select Vehicle Type [1-Moto, 2-Sedan, 3-SUV]: $'
 PR_ENTRY        DB 'Enter Entry Hour (0-23): $'
@@ -150,6 +151,7 @@ MAIN PROC
     INT 10H
 
 MENU_LOOP:
+    MOV SKIP_PAUSE, 0
     CALL CLEAR_SCREEN
     LEA DX, MENU_HDR
     CALL PRINT_STR
@@ -197,6 +199,8 @@ CALL_SUMMARY:
     CALL DO_SUMMARY
 
 MENU_RETURN:
+    CMP SKIP_PAUSE, 0
+    JNE MENU_LOOP
     CALL PAUSE_KEY
     JMP MENU_LOOP
 
@@ -220,6 +224,9 @@ ENTRY_FULL:
 
 ENTRY_ID:
     CALL READ_TICKET
+    JNC ENTRY_CHECK
+    RET                         ; cancel before searching for a free slot
+ENTRY_CHECK:
     CALL FIND_TICKET
     JC ENTRY_UNIQUE             ; carry means no active ticket matched
     LEA DX, ERR_DUP
@@ -538,9 +545,10 @@ FIND_MATCH:
 FIND_TICKET ENDP
 
 ; search and checkout share the same prompt and ticket display
-; set the carry flag after printing. a missing ticket sets it to 1.
+; carry blocks checkout for a missing ticket or a canceled lookup
 LOOKUP PROC
     CALL READ_TICKET
+    JC LOOKUP_DONE              ; zero would otherwise match a vacant slot
     CALL FIND_TICKET
     JC LOOKUP_MISSING
     CALL PRINT_NEWLINE
@@ -552,6 +560,7 @@ LOOKUP_MISSING:
     LEA DX, ERR_MISSING
     CALL PRINT_STR
     STC
+LOOKUP_DONE:
     RET
 LOOKUP ENDP
 
@@ -655,13 +664,22 @@ PRINT_OCCUPANCY ENDP
 
 ; keyboard input and validation
 
-; a valid ticket has four digits and falls between 1001 and 9999
+; return a valid four-digit id in ax with carry clear
+; a single zero requests the menu and sets carry
 READ_TICKET PROC
 ID_RETRY:
     LEA DX, PR_ID
     MOV BL, 4
     CALL READ_UINT16
     JC ID_INVALID
+    CMP IN_LEN, 1
+    JNE ID_CHECK_LEN
+    CMP AX, 0
+    JNE ID_INVALID
+    MOV SKIP_PAUSE, 1
+    STC
+    RET
+ID_CHECK_LEN:
     CMP IN_LEN, BL              ; READ_UINT16 checks the maximum, require all four
     JNE ID_INVALID
     CMP AX, MIN_ID
@@ -677,6 +695,7 @@ ID_RETRY_MSG:
     CALL PRINT_STR
     JMP ID_RETRY
 ID_VALID:
+    CLC                         ; CMP can leave carry set for ids below 9999
     RET
 READ_TICKET ENDP
 
