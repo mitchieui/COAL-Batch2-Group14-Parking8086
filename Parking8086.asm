@@ -1,42 +1,48 @@
 TITLE Parking Lot Ticketing and Fee Calculator
-; coal batch 2 (group 14)
-; antolin, anicah kim
-; bon, armon andrei
-; montales, mitch
+; COAL Batch 2 (Group 14)
+; Parking Lot Ticketing and Fee Calculator
+; 
+; Antolin, Anicah Kim
+; Bon, Armon Andrei
+; Montales, Mitch
+;   
+
 
 .MODEL SMALL
 .STACK 0200H
 
-MAX_SLOTS       EQU 10
-PLATE_SIZE      EQU 12
+; lot capacity and input limits
+MAX_SLOTS       EQU 10          ; displayed slots 1-10
+PLATE_SIZE      EQU 12          ; slots can hold visible characters
 MIN_ID          EQU 1001
 MAX_ID          EQU 9999
 MAX_HOUR        EQU 23
-INPUT_BUF_CAP   EQU 16
-COLON_CHAR      EQU 3AH
+INPUT_BUF_CAP   EQU 16          ; input buffer
+COLON_CHAR      EQU 3AH         ; keep label padding 
 
 .DATA
-; parking records
-TICKET_IDS      DW 10 DUP(0)
-PLATE_STRS      DB 120 DUP(' ')
-VEH_TYPE        DB 10 DUP(0)
-ENTRY_HOUR      DB 10 DUP(0)
+TICKET_IDS      DW 10 DUP(0)    ; Active ID or 0 = the slot is free
+PLATE_STRS      DB 120 DUP(' ') ; pad short plates or names with spaces
+VEH_TYPE        DB 10 DUP(0)    ; 1 = motorcycle, 2 = sedan, 3 = suv or van
+ENTRY_HOUR      DB 10 DUP(0)    ; arrival hour, 0-23
 
-; entry counts
-OCCUPIED_SLOTS  DW 0
-VEHICLES_SERVED DW 0
-TYPE_COUNT      DW 0, 0, 0
+; each run starts a new daily report
+; counters follow the vehicle codes in order
+; bx = (type - 1) * 2 gives the byte offset of each word
+OCCUPIED_SLOTS  DW 0            ; vehicles in the lot
+VEHICLES_SERVED DW 0            ; includes vehicles still in the lot
+TYPE_COUNT      DW 0, 0, 0      ; entries by vehicle type
 
+; holds the new ticket here until all fields are valid
+; a bad entry hour should leave the slot free   
 IN_BUF          DB INPUT_BUF_CAP DUP(0)
 IN_LEN          DB 0
-
-; ticket details
 TMP_ID          DW 0
 TMP_PLATE       DB PLATE_SIZE DUP(' ')
 TMP_TYPE        DB 0
 TMP_HOUR        DB 0
 
-; menu and prompts
+; menu, prompts and error messages
 CRLF            DB 13,10,'$'
 LINE_EQ         DB '===========================================================',13,10,'$'
 LINE_DASH       DB '-----------------------------------------------------------',13,10,'$'
@@ -45,6 +51,7 @@ MENU_HDR        DB '========================================',13,10
                 DB '========================================',13,10
                 DB '[1] Log Vehicle Entry (Issue Ticket)',13,10
                 DB '[3] View Live Parking Slot Map',13,10
+                DB '[4] Search Parked Vehicle by Ticket ID',13,10
                 DB '[6] Exit Program',13,10
                 DB '----------------------------------------',13,10,'$'
 PR_MENU         DB 'Enter Choice: $'
@@ -60,6 +67,7 @@ ERR_DUP         DB '[ERR] This Ticket ID is already active.',13,10,'$'
 ERR_PLATE       DB '[ERR] Enter 1-12 printable characters, not just spaces.',13,10,'$'
 ERR_TYPE        DB '[ERR] Choose vehicle type 1, 2 or 3.',13,10,'$'
 ERR_HOUR        DB '[ERR] Enter a whole hour from 0 to 23.',13,10,'$'
+ERR_MISSING     DB '[ERR] Active Ticket ID not found.',13,10,'$'
 
 MSG_ISSUED      DB '[OK] Ticket $'
 MSG_SLOT        DB ' issued. Assigned to Slot $'
@@ -67,8 +75,9 @@ MSG_PERIOD      DB '.',13,10,'$'
 MSG_PAUSE       DB 13,10,'Press any key to return to menu...$'
 MSG_EXIT        DB 13,10,'Exiting Parking System. Goodbye!',13,10,'$'
 
-; slot map labels
+; slot map and ticket search
 MAP_TITLE       DB '                 LIVE PARKING LOT SLOT MAP',13,10,'$'
+SEARCH_TITLE    DB '                   SEARCH PARKED VEHICLE',13,10,'$'
 COL_HEADINGS    DB 'SLOT  STATUS      TICKET  PLATE/OWNER   TYPE        ENTRY',13,10,'$'
 TXT_VACANT      DB '   [VACANT]    ----    ------------  ----------  --:--',13,10,'$'
 TXT_OCCUPIED    DB '   [OCCUPIED]  $'
@@ -79,6 +88,7 @@ TWO_SPACES      DB '  $'
 FOUR_SPACES     DB '    $'
 TIME_END        DB ':00$'
 
+; occupancy
 SUM_COUNT       DB 'Current Lot Occupancy       ',COLON_CHAR,' $'
 SUM_CAPACITY    DB ' / 10 slots occupied',13,10,'$'
 
@@ -87,7 +97,7 @@ SUM_CAPACITY    DB ' / 10 slots occupied',13,10,'$'
 MAIN PROC
     MOV AX, @DATA
     MOV DS, AX
-    MOV AX, 0003H
+    MOV AX, 0003H               ; set the display to 80x25 text mode
     INT 10H
 
 MENU_LOOP:
@@ -97,13 +107,15 @@ MENU_LOOP:
 
 MENU_RETRY:
     LEA DX, PR_MENU
-    MOV BL, 1
+    MOV BL, 1                   ; read one menu digit
     CALL READ_UINT16
-    JC MENU_INVALID
+    JC MENU_INVALID             ; retry unless the input was one digit
     CMP AX, 1
     JE CALL_ENTRY
     CMP AX, 3
     JE CALL_MAP
+    CMP AX, 4
+    JE CALL_SEARCH
     CMP AX, 6
     JE EXIT_PROGRAM
 
@@ -118,6 +130,10 @@ CALL_ENTRY:
 
 CALL_MAP:
     CALL DO_SLOT_MAP
+    JMP MENU_RETURN
+
+CALL_SEARCH:
+    CALL DO_SEARCH
 
 MENU_RETURN:
     CALL PAUSE_KEY
@@ -126,15 +142,16 @@ MENU_RETURN:
 EXIT_PROGRAM:
     LEA DX, MSG_EXIT
     CALL PRINT_STR
-    MOV AX, 4C00H
+    MOV AX, 4C00H               ; exit with status 0
     INT 21H
 MAIN ENDP
 
-; vehicle entry
+; 1. issue a ticket in the first free slot
+; a ticket number is free to use again after checkout
 DO_ENTRY PROC
     CALL PRINT_NEWLINE
     CMP OCCUPIED_SLOTS, MAX_SLOTS
-    JB ENTRY_ID
+    JB ENTRY_ID                 ; only ask for a ticket if there's room
 ENTRY_FULL:
     LEA DX, ERR_FULL
     CALL PRINT_STR
@@ -143,17 +160,18 @@ ENTRY_FULL:
 ENTRY_ID:
     CALL READ_TICKET
     CALL FIND_TICKET
-    JC ENTRY_UNIQUE
+    JC ENTRY_UNIQUE             ; carry means no active ticket matched
     LEA DX, ERR_DUP
     CALL PRINT_STR
     JMP ENTRY_ID
 
 ENTRY_UNIQUE:
     MOV TMP_ID, AX
-    XOR AX, AX
+    XOR AX, AX                  ; zero finds the first free slot
     CALL FIND_TICKET
-    JC ENTRY_FULL
+    JC ENTRY_FULL               ; stop if the scan found no free slot
 
+    ; si and di now point to the first free slot
     CALL READ_PLATE
 ENTRY_TYPE:
     LEA DX, PR_TYPE
@@ -163,7 +181,7 @@ ENTRY_TYPE:
     CMP AX, 1
     JB ENTRY_BAD_TYPE
     CMP AX, 3
-    JBE ENTRY_READ_HOUR
+    JBE ENTRY_READ_HOUR         ; accept vehicle codes 1 through 3
 ENTRY_BAD_TYPE:
     LEA DX, ERR_TYPE
     CALL PRINT_STR
@@ -175,8 +193,9 @@ ENTRY_READ_HOUR:
     CALL READ_HOUR
     MOV TMP_HOUR, AL
 
-    CALL PLATE_OFFSET
-    PUSH DI
+    ; copy all 12 bytes so a shorter plate leaves no old letters behind
+    CALL PLATE_OFFSET           ; bx = si * 12
+    PUSH DI                     ; save the ticket offset before reusing di
     XOR DI, DI
     MOV CX, PLATE_SIZE
 ENTRY_COPY:
@@ -185,8 +204,9 @@ ENTRY_COPY:
     INC DI
     INC BX
     LOOP ENTRY_COPY
-    POP DI
+    POP DI                      ; restore the offset of the ticket id
 
+    ; count the entry here so retries never add to the totals
     MOV AL, TMP_TYPE
     MOV VEH_TYPE[SI], AL
     MOV AL, TMP_HOUR
@@ -205,14 +225,14 @@ ENTRY_COPY:
     LEA DX, MSG_SLOT
     CALL PRINT_STR
     MOV AX, SI
-    INC AX
+    INC AX                      ; show slot 1 for index 0
     CALL PRINT_UINT16
     LEA DX, MSG_PERIOD
     CALL PRINT_STR
     RET
 DO_ENTRY ENDP
 
-; live slot map
+; 3. show all ten slots, including gaps between parked vehicles
 DO_SLOT_MAP PROC
     LEA DX, MAP_TITLE
     CALL SHOW_TITLE
@@ -221,10 +241,10 @@ DO_SLOT_MAP PROC
     XOR DI, DI
 MAP_LOOP:
     CALL PRINT_SLOT
-    INC SI
-    ADD DI, 2
+    INC SI                      ; type and hour use one byte per slot
+    ADD DI, 2                   ; ticket numbers use two bytes per slot
     CMP SI, MAX_SLOTS
-    JB MAP_LOOP
+    JB MAP_LOOP                 ; stop after slot 10
 
     LEA DX, LINE_EQ
     CALL PRINT_STR
@@ -232,17 +252,29 @@ MAP_LOOP:
     RET
 DO_SLOT_MAP ENDP
 
-; ticket lookup
+; 4. show the ticket and leave the vehicle parked
+DO_SEARCH PROC
+    LEA DX, SEARCH_TITLE
+    CALL SHOW_TITLE
+    CALL LOOKUP
+    RET
+DO_SEARCH ENDP
+
+; ticket lookup and display
+
+; search for the id in ax, or pass zero to find the first free slot
+; on a match, carry is clear. si is the slot index and di = si * 2.
+; a miss sets carry. ax still holds the original id either way.
 FIND_TICKET PROC
     XOR SI, SI
     XOR DI, DI
 FIND_NEXT:
     CMP TICKET_IDS[DI], AX
-    JE FIND_MATCH
+    JE FIND_MATCH               ; stop at the first match
     INC SI
     ADD DI, 2
     CMP SI, MAX_SLOTS
-    JB FIND_NEXT
+    JB FIND_NEXT                ; try the next slot while si is below 10
     STC
     RET
 FIND_MATCH:
@@ -250,6 +282,25 @@ FIND_MATCH:
     RET
 FIND_TICKET ENDP
 
+; find an active ticket and display the matching slot
+; set the carry flag after printing. a missing ticket sets it to 1.
+LOOKUP PROC
+    CALL READ_TICKET
+    CALL FIND_TICKET
+    JC LOOKUP_MISSING
+    CALL PRINT_NEWLINE
+    CALL PRINT_COLUMNS
+    CALL PRINT_SLOT
+    CLC
+    RET
+LOOKUP_MISSING:
+    LEA DX, ERR_MISSING
+    CALL PRINT_STR
+    STC
+    RET
+LOOKUP ENDP
+
+; category counts use two bytes per vehicle type
 TYPE_OFFSET PROC
     XOR BX, BX
     MOV BL, VEH_TYPE[SI]
@@ -258,6 +309,7 @@ TYPE_OFFSET PROC
     RET
 TYPE_OFFSET ENDP
 
+; bx = si * 12, so the last plate uses bytes 108 through 119
 PLATE_OFFSET PROC
     MOV AX, PLATE_SIZE
     MUL SI
@@ -265,7 +317,6 @@ PLATE_OFFSET PROC
     RET
 PLATE_OFFSET ENDP
 
-; slot map display
 PRINT_COLUMNS PROC
     LEA DX, COL_HEADINGS
     CALL PRINT_STR
@@ -274,6 +325,7 @@ PRINT_COLUMNS PROC
     RET
 PRINT_COLUMNS ENDP
 
+; keep si and di on the same slot after printing a row
 PRINT_SLOT PROC
     MOV DL, ' '
     CALL PRINT_CHAR
@@ -282,7 +334,7 @@ PRINT_SLOT PROC
     CALL PRINT_TWO
     CMP TICKET_IDS[DI], 0
     JNE SLOT_ACTIVE
-    LEA DX, TXT_VACANT
+    LEA DX, TXT_VACANT          ; a vacant slot may still hold an old plate
     CALL PRINT_STR
     RET
 SLOT_ACTIVE:
@@ -304,6 +356,7 @@ SLOT_ACTIVE:
     RET
 PRINT_SLOT ENDP
 
+; each type takes ten columns so the entry times line up
 PRINT_TYPE PROC
     LEA DX, TXT_MOTO
     CMP VEH_TYPE[SI], 1
@@ -317,6 +370,7 @@ TYPE_READY:
     RET
 PRINT_TYPE ENDP
 
+; print one character at a time so a '$' in a plate won't cut it short
 PRINT_PLATE PROC
     CALL PLATE_OFFSET
     MOV CX, PLATE_SIZE
@@ -338,7 +392,9 @@ PRINT_OCCUPANCY PROC
     RET
 PRINT_OCCUPANCY ENDP
 
-; entry validation
+; keyboard input and validation
+
+; a valid ticket has four digits and falls between 1001 and 9999
 READ_TICKET PROC
 ID_RETRY:
     LEA DX, PR_ID
@@ -357,15 +413,16 @@ ID_VALID:
     RET
 READ_TICKET ENDP
 
+; dx points to the entry or exit prompt. the hour comes back in ax.
 READ_HOUR PROC
 HOUR_RETRY:
-    MOV BL, 2
+    MOV BL, 2                   ; accept both 9 and 09
     CALL READ_UINT16
     JC HOUR_INVALID
     CMP AX, MAX_HOUR
     JBE HOUR_VALID
 HOUR_INVALID:
-    PUSH DX
+    PUSH DX                     ; reuse the same prompt on a retry
     LEA DX, ERR_HOUR
     CALL PRINT_STR
     POP DX
@@ -374,6 +431,8 @@ HOUR_VALID:
     RET
 READ_HOUR ENDP
 
+; read up to 12 characters for the plate or owner's name
+; si and di already point to the free slot, so leave them alone
 READ_PLATE PROC
 PLATE_RETRY:
     LEA DX, PR_PLATE
@@ -383,10 +442,10 @@ PLATE_RETRY:
     MOV CL, IN_LEN
     JCXZ PLATE_INVALID
     CMP CL, PLATE_SIZE
-    JA PLATE_INVALID
+    JA PLATE_INVALID            ; reject a long plate before copying it
 
     XOR BX, BX
-    XOR DL, DL
+    XOR DL, DL                  ; dl tracks whether we found a non-space
 PLATE_CHECK:
     MOV AL, IN_BUF[BX]
     CMP AL, ' '
@@ -397,7 +456,7 @@ PLATE_NEXT:
     INC BX
     LOOP PLATE_CHECK
     CMP DL, 0
-    JNE PLATE_PAD
+    JNE PLATE_PAD               ; pad the plate if it has a non-space
 PLATE_INVALID:
     LEA DX, ERR_PLATE
     CALL PRINT_STR
@@ -406,14 +465,16 @@ PLATE_INVALID:
 PLATE_PAD:
     CMP BX, PLATE_SIZE
     JAE PLATE_VALID
-    MOV TMP_PLATE[BX], ' '
+    MOV TMP_PLATE[BX], ' '      ; fill the rest of the field with spaces
     INC BX
     JMP PLATE_PAD
 PLATE_VALID:
     RET
 READ_PLATE ENDP
 
-; keyboard input
+; ds:dx points to the prompt. bl limits the input to 1, 2 or 4 digits.
+; on success, ax holds the number and carry is clear. a bad line sets carry.
+; even the largest four-digit value, 9999, fits in ax
 READ_UINT16 PROC
     PUSH BX
     PUSH CX
@@ -423,9 +484,9 @@ READ_UINT16 PROC
     CALL READ_LINE
     XOR CX, CX
     MOV CL, IN_LEN
-    JCXZ NUM_ERROR
+    JCXZ NUM_ERROR              ; an empty line isn't zero
     CMP CL, BL
-    JA NUM_ERROR
+    JA NUM_ERROR                ; check the length before doing any math
 
     XOR AX, AX
     XOR SI, SI
@@ -435,10 +496,10 @@ NUM_DIGIT:
     JB NUM_ERROR
     CMP IN_BUF[SI], '9'
     JA NUM_ERROR
-    MUL BX
+    MUL BX                      ; the product fits in ax, leaving dx zero
     MOV DL, IN_BUF[SI]
     SUB DL, '0'
-    ADD AX, DX
+    ADD AX, DX                  ; ax = previous value * 10 + new digit
     INC SI
     LOOP NUM_DIGIT
     CLC
@@ -446,33 +507,35 @@ NUM_DIGIT:
 NUM_ERROR:
     STC
 NUM_DONE:
-    POP SI
+    POP SI                      ; pop and ret leave carry unchanged
     POP DX
     POP CX
     POP BX
     RET
 READ_UINT16 ENDP
 
+; read printable characters until enter. in_len counts the bytes saved.
+; we need a 13th byte to tell a full plate from one that is too long
 READ_LINE PROC
     PUSH AX
     PUSH BX
     PUSH DX
     XOR BX, BX
 LINE_READ:
-    MOV AH, 08H
+    MOV AH, 08H                 ; handle echo and backspace ourselves
     INT 21H
     CMP AL, 0DH
     JE LINE_ENTER
     CMP AL, 08H
     JE LINE_BACK
     CMP AL, 00H
-    JE LINE_EXTENDED
+    JE LINE_EXTENDED            ; a zero starts an extended key
     CMP AL, 20H
     JB LINE_READ
     CMP AL, 7EH
     JA LINE_READ
     CMP BX, INPUT_BUF_CAP
-    JAE LINE_READ
+    JAE LINE_READ               ; still allow backspace when full
     MOV IN_BUF[BX], AL
     INC BX
     MOV DL, AL
@@ -480,15 +543,15 @@ LINE_READ:
     JMP LINE_READ
 
 LINE_EXTENDED:
-    MOV AH, 08H
+    MOV AH, 08H                 ; discard the second byte of the key
     INT 21H
     JMP LINE_READ
 
 LINE_BACK:
     CMP BX, 0
-    JE LINE_READ
+    JE LINE_READ                ; nothing left to erase
     DEC BX
-    MOV DL, 08H
+    MOV DL, 08H                 ; move left, blank the cell, then move left
     CALL PRINT_CHAR
     MOV DL, ' '
     CALL PRINT_CHAR
@@ -505,18 +568,20 @@ LINE_ENTER:
     RET
 READ_LINE ENDP
 
-; screen output
+; screen and number output
+
+; clear all 25 rows and move the cursor to the upper left
 CLEAR_SCREEN PROC
     PUSH AX
     PUSH BX
     PUSH CX
     PUSH DX
-    MOV AX, 0600H
-    MOV BH, 07H
-    XOR CX, CX
-    MOV DX, 184FH
+    MOV AX, 0600H               ; scrolling by zero clears the window
+    MOV BH, 07H                 ; light gray on black
+    XOR CX, CX                  ; top left at row 0, column 0
+    MOV DX, 184FH               ; bottom right at row 24, column 79
     INT 10H
-    MOV AH, 02H
+    MOV AH, 02H                 ; move the cursor on page 0
     XOR BH, BH
     XOR DX, DX
     INT 10H
@@ -527,6 +592,7 @@ CLEAR_SCREEN PROC
     RET
 CLEAR_SCREEN ENDP
 
+; ds:dx points to the heading between the two lines
 SHOW_TITLE PROC
     CALL CLEAR_SCREEN
     PUSH DX
@@ -539,6 +605,7 @@ SHOW_TITLE PROC
     RET
 SHOW_TITLE ENDP
 
+; print the string at ds:dx up to the first '$'
 PRINT_STR PROC
     PUSH AX
     MOV AH, 09H
@@ -547,6 +614,7 @@ PRINT_STR PROC
     RET
 PRINT_STR ENDP
 
+; dl holds the character to print
 PRINT_CHAR PROC
     PUSH AX
     MOV AH, 02H
@@ -563,6 +631,7 @@ PRINT_NEWLINE PROC
     RET
 PRINT_NEWLINE ENDP
 
+; al holds the hour. append ':00' since we only record whole hours.
 PRINT_TIME PROC
     CALL PRINT_TWO
     LEA DX, TIME_END
@@ -570,11 +639,12 @@ PRINT_TIME PROC
     RET
 PRINT_TIME ENDP
 
+; keep the leading zero on single-digit hours and slot numbers
 PRINT_TWO PROC
     PUSH AX
     PUSH DX
-    AAM
-    ADD AX, 3030H
+    AAM                         ; ah gets the tens, al gets the ones
+    ADD AX, 3030H               ; turn both digits into ASCII characters
     MOV DL, AH
     CALL PRINT_CHAR
     MOV DL, AL
@@ -584,7 +654,7 @@ PRINT_TWO PROC
     RET
 PRINT_TWO ENDP
 
-; number formatting
+; clear dx so the same routine can print a 16-bit value from ax
 PRINT_UINT16 PROC
     PUSH DX
     XOR DX, DX
@@ -593,6 +663,9 @@ PRINT_UINT16 PROC
     RET
 PRINT_UINT16 ENDP
 
+; print the unsigned value in dx:ax using two divisions per digit
+; first divide the high word by 10. the remainder in dx is at most 9.
+; that keeps the next quotient in range even if the low word is 65535.
 PRINT_UINT32 PROC
     PUSH AX
     PUSH BX
@@ -602,22 +675,22 @@ PRINT_UINT32 PROC
     MOV BX, 10
     XOR CX, CX
 NUM_DIVIDE:
-    PUSH AX
+    PUSH AX                     ; save the low word for the second division
     MOV AX, DX
     XOR DX, DX
     DIV BX
-    MOV DI, AX
+    MOV DI, AX                  ; save the high half of the quotient
     POP AX
-    DIV BX
+    DIV BX                      ; dx now holds the rightmost decimal digit
     PUSH DX
     INC CX
     MOV DX, DI
     CMP DX, 0
-    JNE NUM_DIVIDE
+    JNE NUM_DIVIDE              ; keep going while either word is nonzero
     CMP AX, 0
     JNE NUM_DIVIDE
 NUM_PRINT:
-    POP DX
+    POP DX                      ; the last digit saved is the first to print
     ADD DL, '0'
     CALL PRINT_CHAR
     LOOP NUM_PRINT
@@ -629,6 +702,7 @@ NUM_PRINT:
     RET
 PRINT_UINT32 ENDP
 
+; wait for one key before redrawing the menu
 PAUSE_KEY PROC
     LEA DX, MSG_PAUSE
     CALL PRINT_STR
@@ -636,7 +710,7 @@ PAUSE_KEY PROC
     INT 21H
     CMP AL, 0
     JNE PAUSE_DONE
-    MOV AH, 08H
+    MOV AH, 08H                 ; skip the scan code after a zero prefix
     INT 21H
 PAUSE_DONE:
     RET
