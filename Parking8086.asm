@@ -11,12 +11,15 @@ TITLE Parking Lot Ticketing and Fee Calculator
 .MODEL SMALL
 .STACK 0200H
 
-; lot capacity and input limits
+; lot capacity and billing rules
 MAX_SLOTS       EQU 10          ; displayed slots 1-10
 PLATE_SIZE      EQU 12          ; slots can hold visible characters
 MIN_ID          EQU 1001
 MAX_ID          EQU 9999
 MAX_HOUR        EQU 23
+HOURS_PER_DAY   EQU 24
+NORMAL_HOURS    EQU 8           ; same-day parking, costs extra after 8 hours
+EXTRA_FEE       EQU 150         ; charge once for a long or overnight stay
 INPUT_BUF_CAP   EQU 16          ; input buffer
 COLON_CHAR      EQU 3AH         ; keep label padding 
 
@@ -27,11 +30,14 @@ VEH_TYPE        DB 10 DUP(0)    ; 1 = motorcycle, 2 = sedan, 3 = suv or van
 ENTRY_HOUR      DB 10 DUP(0)    ; arrival hour, 0-23
 
 ; each run starts a new daily report
-; counters follow the vehicle codes in order
+; rates and counts follow the vehicle codes in order
 ; bx = (type - 1) * 2 gives the byte offset of each word
+HOURLY_RATES    DW 30, 50, 80
 OCCUPIED_SLOTS  DW 0            ; vehicles in the lot
 VEHICLES_SERVED DW 0            ; includes vehicles still in the lot
 TYPE_COUNT      DW 0, 0, 0      ; entries by vehicle type
+TOTAL_REVENUE   DW 0            ; total revenue
+REVENUE_HI      DW 0            ; high 16 bits of the same total revenue
 
 ; holds the new ticket here until all fields are valid
 ; a bad entry hour should leave the slot free   
@@ -42,6 +48,15 @@ TMP_PLATE       DB PLATE_SIZE DUP(' ')
 TMP_TYPE        DB 0
 TMP_HOUR        DB 0
 
+; checkout time and fees for the current ticket
+EXIT_HOUR       DB 0
+OVERNIGHT       DB 0            ; 1 when the exit hour precedes the entry hour
+HOURS           DW 0
+RATE            DW 0
+BASE_FEE        DW 0
+SURCHARGE       DW 0
+TOTAL_FEE       DW 0
+
 ; menu, prompts and error messages
 CRLF            DB 13,10,'$'
 LINE_EQ         DB '===========================================================',13,10,'$'
@@ -50,6 +65,7 @@ MENU_HDR        DB '========================================',13,10
                 DB '   8086 PARKING TICKETING & FEE SYSTEM',13,10
                 DB '========================================',13,10
                 DB '[1] Log Vehicle Entry (Issue Ticket)',13,10
+                DB '[2] Process Vehicle Exit & Fee Checkout',13,10
                 DB '[3] View Live Parking Slot Map',13,10
                 DB '[4] Search Parked Vehicle by Ticket ID',13,10
                 DB '[6] Exit Program',13,10
@@ -59,6 +75,7 @@ PR_ID           DB 'Enter Ticket ID (1001-9999): $'
 PR_PLATE        DB 'Enter Plate / Owner (1-12 chars): $'
 PR_TYPE         DB 'Select Vehicle Type [1-Moto, 2-Sedan, 3-SUV]: $'
 PR_ENTRY        DB 'Enter Entry Hour (0-23): $'
+PR_EXIT         DB 'Enter Exit Hour (0-23): $'
 
 ERR_MENU        DB '[ERR] Choose a listed menu option.',13,10,'$'
 ERR_FULL        DB '[ERR] Parking lot is full (10/10 slots occupied).',13,10,'$'
@@ -88,6 +105,12 @@ TWO_SPACES      DB '  $'
 FOUR_SPACES     DB '    $'
 TIME_END        DB ':00$'
 
+; checkout and receipt
+CHECKOUT_TITLE  DB '              PROCESS VEHICLE EXIT & CHECKOUT',13,10,'$'
+RCPT_TOTAL      DB 'TOTAL FEE DUE     ',COLON_CHAR,' $'
+MSG_DONE        DB '[OK] Checkout complete. Slot $'
+MSG_FREE        DB ' is now VACANT.',13,10,'$'
+
 ; occupancy
 SUM_COUNT       DB 'Current Lot Occupancy       ',COLON_CHAR,' $'
 SUM_CAPACITY    DB ' / 10 slots occupied',13,10,'$'
@@ -112,6 +135,8 @@ MENU_RETRY:
     JC MENU_INVALID             ; retry unless the input was one digit
     CMP AX, 1
     JE CALL_ENTRY
+    CMP AX, 2
+    JE CALL_CHECKOUT
     CMP AX, 3
     JE CALL_MAP
     CMP AX, 4
@@ -126,6 +151,10 @@ MENU_INVALID:
 
 CALL_ENTRY:
     CALL DO_ENTRY
+    JMP MENU_RETURN
+
+CALL_CHECKOUT:
+    CALL DO_CHECKOUT
     JMP MENU_RETURN
 
 CALL_MAP:
@@ -232,6 +261,92 @@ ENTRY_COPY:
     RET
 DO_ENTRY ENDP
 
+; 2. check out a vehicle
+; print the receipt while the ticket number is still in the slot
+DO_CHECKOUT PROC
+    LEA DX, CHECKOUT_TITLE
+    CALL SHOW_TITLE
+    CALL LOOKUP
+    JC CHECKOUT_DONE            ; skip billing if the ticket is missing
+
+    LEA DX, PR_EXIT
+    CALL READ_HOUR
+    MOV EXIT_HOUR, AL
+    CALL CALCULATE_FEE
+    CALL PRINT_RECEIPT
+
+    MOV AX, TOTAL_FEE
+    ADD TOTAL_REVENUE, AX
+    ADC REVENUE_HI, 0           ; add the carry when the low word wraps
+    MOV TICKET_IDS[DI], 0       ; zero makes this slot available again
+    DEC OCCUPIED_SLOTS          ; the daily entry counts stay the same
+
+    LEA DX, MSG_DONE
+    CALL PRINT_STR
+    MOV AX, SI
+    INC AX
+    CALL PRINT_UINT16
+    LEA DX, MSG_FREE
+    CALL PRINT_STR
+CHECKOUT_DONE:
+    RET
+DO_CHECKOUT ENDP
+
+; si selects the parked vehicle. the exit hour is already in range.
+; keep the fee components and compute the total for checkout
+CALCULATE_FEE PROC
+    XOR AX, AX
+    MOV AL, EXIT_HOUR
+    XOR BX, BX
+    MOV BL, ENTRY_HOUR[SI]      ; ax holds the exit hour, bx the entry hour
+    MOV OVERNIGHT, 0
+    MOV SURCHARGE, 0            ; start each checkout with no extra fee
+
+    ; an earlier exit means the driver stayed past midnight
+    CMP AX, BX
+    JAE FEE_SUBTRACT            ; same day, including equal hours
+    ADD AX, HOURS_PER_DAY       ; 22 to 04 takes 28 - 22 = 6 hours
+    MOV OVERNIGHT, 1
+FEE_SUBTRACT:
+    SUB AX, BX
+    JNZ FEE_DURATION_OK
+    INC AX                      ; bill one hour if the times match
+FEE_DURATION_OK:
+    MOV HOURS, AX
+
+    ; a stay from 23 to 00 costs 150 extra even though it lasts one hour
+    CMP OVERNIGHT, 1
+    JE FEE_EXTRA                ; both rules lead to the same flat fee
+    CMP AX, NORMAL_HOURS
+    JBE FEE_RATE                ; up to 8 hours on the same day is exempt
+FEE_EXTRA:
+    MOV SURCHARGE, EXTRA_FEE
+
+FEE_RATE:
+    CALL TYPE_OFFSET            ; bx = (type - 1) * 2
+    MOV AX, HOURLY_RATES[BX]
+    MOV RATE, AX
+    MUL HOURS                   ; the largest base fee is 80 * 23 = 1840
+    MOV BASE_FEE, AX
+    ADD AX, SURCHARGE           ; the largest total fits in ax (1990)
+    MOV TOTAL_FEE, AX
+    RET
+CALCULATE_FEE ENDP
+
+PRINT_RECEIPT PROC
+    CALL PRINT_NEWLINE
+    LEA DX, LINE_DASH
+    CALL PRINT_STR
+    LEA DX, RCPT_TOTAL
+    CALL PRINT_STR
+    MOV AX, TOTAL_FEE
+    CALL PRINT_UINT16
+    CALL PRINT_NEWLINE
+    LEA DX, LINE_EQ
+    CALL PRINT_STR
+    RET
+PRINT_RECEIPT ENDP
+
 ; 3. show all ten slots, including gaps between parked vehicles
 DO_SLOT_MAP PROC
     LEA DX, MAP_TITLE
@@ -282,7 +397,7 @@ FIND_MATCH:
     RET
 FIND_TICKET ENDP
 
-; find an active ticket and display the matching slot
+; search and checkout share the same prompt and ticket display
 ; set the carry flag after printing. a missing ticket sets it to 1.
 LOOKUP PROC
     CALL READ_TICKET
@@ -300,7 +415,7 @@ LOOKUP_MISSING:
     RET
 LOOKUP ENDP
 
-; category counts use two bytes per vehicle type
+; rates and counts are words, so types 1, 2 and 3 use byte offsets 0, 2 and 4
 TYPE_OFFSET PROC
     XOR BX, BX
     MOV BL, VEH_TYPE[SI]
