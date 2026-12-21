@@ -70,6 +70,7 @@ MENU_HDR        DB '========================================',13,10
                 DB '[4] Search Parked Vehicle by Ticket ID',13,10
                 DB '[5] View Daily Parking Summary',13,10
                 DB '[6] Exit Program',13,10
+                DB 'Esc clears the current input field.',13,10
                 DB '----------------------------------------',13,10,'$'
 PR_MENU         DB 'Enter Choice: $'
 PR_ID           DB 'Enter Ticket ID (1001-9999): $'
@@ -777,6 +778,8 @@ LINE_READ:
     JE LINE_ENTER
     CMP AL, 08H
     JE LINE_BACK
+    CMP AL, 1BH                 ; Esc erases the whole field
+    JE LINE_BACK
     CMP AL, 00H
     JE LINE_EXTENDED            ; a zero starts an extended key
     CMP AL, 20H
@@ -806,6 +809,8 @@ LINE_BACK:
     CALL PRINT_CHAR
     MOV DL, 08H
     CALL PRINT_CHAR
+    CMP AL, 1BH                 ; PRINT_CHAR preserves the key in al
+    JE LINE_BACK                ; repeat only for Esc
     JMP LINE_READ
 
 LINE_ENTER:
