@@ -68,6 +68,7 @@ MENU_HDR        DB '========================================',13,10
                 DB '[2] Process Vehicle Exit & Fee Checkout',13,10
                 DB '[3] View Live Parking Slot Map',13,10
                 DB '[4] Search Parked Vehicle by Ticket ID',13,10
+                DB '[5] View Daily Parking Summary',13,10
                 DB '[6] Exit Program',13,10
                 DB '----------------------------------------',13,10,'$'
 PR_MENU         DB 'Enter Choice: $'
@@ -77,7 +78,7 @@ PR_TYPE         DB 'Select Vehicle Type [1-Moto, 2-Sedan, 3-SUV]: $'
 PR_ENTRY        DB 'Enter Entry Hour (0-23): $'
 PR_EXIT         DB 'Enter Exit Hour (0-23): $'
 
-ERR_MENU        DB '[ERR] Choose a listed menu option.',13,10,'$'
+ERR_MENU        DB '[ERR] Choose a number from 1 to 6.',13,10,'$'
 ERR_FULL        DB '[ERR] Parking lot is full (10/10 slots occupied).',13,10,'$'
 ERR_ID          DB '[ERR] Enter a 4-digit ID from 1001 to 9999.',13,10,'$'
 ERR_DUP         DB '[ERR] This Ticket ID is already active.',13,10,'$'
@@ -127,9 +128,15 @@ RCPT_TOTAL      DB 'TOTAL FEE DUE     ',COLON_CHAR,' $'
 MSG_DONE        DB '[OK] Checkout complete. Slot $'
 MSG_FREE        DB ' is now VACANT.',13,10,'$'
 
-; occupancy
+; daily summary
+SUM_TITLE       DB '               DAILY PARKING SUMMARY REPORT',13,10,'$'
 SUM_COUNT       DB 'Current Lot Occupancy       ',COLON_CHAR,' $'
 SUM_CAPACITY    DB ' / 10 slots occupied',13,10,'$'
+SUM_SERVED      DB 'Total Vehicles Served Today ',COLON_CHAR,' $'
+SUM_MOTO        DB 13,10,'  - Motorcycles             ',COLON_CHAR,' $'
+SUM_SEDAN       DB 13,10,'  - Sedans / Cars           ',COLON_CHAR,' $'
+SUM_SUV         DB 13,10,'  - SUVs / Vans             ',COLON_CHAR,' $'
+SUM_REVENUE     DB 'TOTAL DAILY REVENUE         ',COLON_CHAR,' $'
 
 .CODE
 ; main menu
@@ -157,6 +164,8 @@ MENU_RETRY:
     JE CALL_MAP
     CMP AX, 4
     JE CALL_SEARCH
+    CMP AX, 5
+    JE CALL_SUMMARY
     CMP AX, 6
     JE EXIT_PROGRAM
 
@@ -179,6 +188,10 @@ CALL_MAP:
 
 CALL_SEARCH:
     CALL DO_SEARCH
+    JMP MENU_RETURN
+
+CALL_SUMMARY:
+    CALL DO_SUMMARY
 
 MENU_RETURN:
     CALL PAUSE_KEY
@@ -457,6 +470,44 @@ DO_SEARCH PROC
     CALL LOOKUP
     RET
 DO_SEARCH ENDP
+
+; 5. show occupancy, entries by type and fees collected so far
+; count vehicles on entry and payments at checkout
+DO_SUMMARY PROC
+    LEA DX, SUM_TITLE
+    CALL SHOW_TITLE
+    CALL PRINT_OCCUPANCY
+    LEA DX, SUM_SERVED
+    CALL PRINT_STR
+    MOV AX, VEHICLES_SERVED
+    CALL PRINT_UINT16
+
+    LEA DX, SUM_MOTO
+    CALL PRINT_STR
+    MOV AX, TYPE_COUNT[0]
+    CALL PRINT_UINT16
+    LEA DX, SUM_SEDAN
+    CALL PRINT_STR
+    MOV AX, TYPE_COUNT[2]
+    CALL PRINT_UINT16
+    LEA DX, SUM_SUV
+    CALL PRINT_STR
+    MOV AX, TYPE_COUNT[4]
+    CALL PRINT_UINT16
+
+    CALL PRINT_NEWLINE
+    LEA DX, LINE_DASH
+    CALL PRINT_STR
+    LEA DX, SUM_REVENUE
+    CALL PRINT_STR
+    MOV AX, TOTAL_REVENUE
+    MOV DX, REVENUE_HI
+    CALL PRINT_UINT32           ; print both words as one amount
+    CALL PRINT_NEWLINE
+    LEA DX, LINE_EQ
+    CALL PRINT_STR
+    RET
+DO_SUMMARY ENDP
 
 ; ticket lookup and display
 
