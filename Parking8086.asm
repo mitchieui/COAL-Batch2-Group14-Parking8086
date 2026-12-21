@@ -107,6 +107,22 @@ TIME_END        DB ':00$'
 
 ; checkout and receipt
 CHECKOUT_TITLE  DB '              PROCESS VEHICLE EXIT & CHECKOUT',13,10,'$'
+RCPT_HDR        DB '--------------------- PARKING RECEIPT ---------------------$'
+RCPT_ID         DB 13,10,'Ticket ID         ',COLON_CHAR,' $'
+RCPT_PLATE      DB 13,10,'Plate / Owner     ',COLON_CHAR,' $'
+RCPT_TYPE       DB 13,10,'Vehicle Type      ',COLON_CHAR,' $'
+RCPT_RATE_L     DB '  ($'
+RCPT_RATE_R     DB '/hr)$'
+RCPT_TIME       DB 13,10,'Entry to Exit     ',COLON_CHAR,' $'
+TXT_TO          DB ' to $'
+TXT_NIGHT       DB '  (overnight)$'
+TXT_MINIMUM     DB '  (1 hour minimum)$'
+TXT_EXTENDED    DB '  (over 8 hours)$'
+RCPT_HOURS      DB 13,10,'Billable Hours    ',COLON_CHAR,' $'
+RCPT_BASE       DB 13,10,'Base Parking Fee  ',COLON_CHAR,' $'
+TXT_TIMES       DB ' x $'
+TXT_EQUALS      DB ' = $'
+RCPT_EXTRA      DB 13,10,'Surcharge         ',COLON_CHAR,' $'
 RCPT_TOTAL      DB 'TOTAL FEE DUE     ',COLON_CHAR,' $'
 MSG_DONE        DB '[OK] Checkout complete. Slot $'
 MSG_FREE        DB ' is now VACANT.',13,10,'$'
@@ -293,7 +309,7 @@ CHECKOUT_DONE:
 DO_CHECKOUT ENDP
 
 ; si selects the parked vehicle. the exit hour is already in range.
-; keep the fee components and compute the total for checkout
+; save the hours, rate, base fee, surcharge and total for the receipt
 CALCULATE_FEE PROC
     XOR AX, AX
     MOV AL, EXIT_HOUR
@@ -333,7 +349,74 @@ FEE_RATE:
     RET
 CALCULATE_FEE ENDP
 
+; keep di for clearing the ticket and si for printing the slot number
+; ax, bx, cx and dx are temporary here
 PRINT_RECEIPT PROC
+    LEA DX, RCPT_HDR
+    CALL PRINT_STR
+    LEA DX, RCPT_ID
+    CALL PRINT_STR
+    MOV AX, TICKET_IDS[DI]
+    CALL PRINT_UINT16
+    LEA DX, RCPT_PLATE
+    CALL PRINT_STR
+    CALL PRINT_PLATE
+    LEA DX, RCPT_TYPE
+    CALL PRINT_STR
+    CALL PRINT_TYPE
+    LEA DX, RCPT_RATE_L
+    CALL PRINT_STR
+    MOV AX, RATE
+    CALL PRINT_UINT16
+    LEA DX, RCPT_RATE_R
+    CALL PRINT_STR
+
+    LEA DX, RCPT_TIME
+    CALL PRINT_STR
+    MOV AL, ENTRY_HOUR[SI]
+    CALL PRINT_TIME
+    LEA DX, TXT_TO
+    CALL PRINT_STR
+    MOV AL, EXIT_HOUR
+    CALL PRINT_TIME
+    LEA DX, RCPT_HOURS
+    CALL PRINT_STR
+    MOV AX, HOURS
+    CALL PRINT_UINT16
+    MOV AL, EXIT_HOUR
+    CMP AL, ENTRY_HOUR[SI]
+    JNE RECEIPT_BASE            ; only show the minimum for matching hours
+    LEA DX, TXT_MINIMUM
+    CALL PRINT_STR
+
+RECEIPT_BASE:
+    LEA DX, RCPT_BASE
+    CALL PRINT_STR
+    MOV AX, HOURS
+    CALL PRINT_UINT16
+    LEA DX, TXT_TIMES
+    CALL PRINT_STR
+    MOV AX, RATE
+    CALL PRINT_UINT16
+    LEA DX, TXT_EQUALS
+    CALL PRINT_STR
+    MOV AX, BASE_FEE
+    CALL PRINT_UINT16
+
+    LEA DX, RCPT_EXTRA
+    CALL PRINT_STR
+    MOV AX, SURCHARGE
+    CALL PRINT_UINT16
+    CMP SURCHARGE, 0
+    JE RECEIPT_TOTAL            ; skip the reason if the surcharge is zero
+    LEA DX, TXT_NIGHT
+    CMP OVERNIGHT, 1
+    JE RECEIPT_REASON           ; overnight takes priority if both apply
+    LEA DX, TXT_EXTENDED
+RECEIPT_REASON:
+    CALL PRINT_STR
+
+RECEIPT_TOTAL:
     CALL PRINT_NEWLINE
     LEA DX, LINE_DASH
     CALL PRINT_STR
