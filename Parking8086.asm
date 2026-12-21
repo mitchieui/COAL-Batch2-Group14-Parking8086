@@ -13,6 +13,7 @@ MIN_ID          EQU 1001
 MAX_ID          EQU 9999
 MAX_HOUR        EQU 23
 INPUT_BUF_CAP   EQU 16
+COLON_CHAR      EQU 3AH
 
 .DATA
 ; parking records
@@ -37,10 +38,13 @@ TMP_HOUR        DB 0
 
 ; menu and prompts
 CRLF            DB 13,10,'$'
+LINE_EQ         DB '===========================================================',13,10,'$'
+LINE_DASH       DB '-----------------------------------------------------------',13,10,'$'
 MENU_HDR        DB '========================================',13,10
                 DB '   8086 PARKING TICKETING & FEE SYSTEM',13,10
                 DB '========================================',13,10
                 DB '[1] Log Vehicle Entry (Issue Ticket)',13,10
+                DB '[3] View Live Parking Slot Map',13,10
                 DB '[6] Exit Program',13,10
                 DB '----------------------------------------',13,10,'$'
 PR_MENU         DB 'Enter Choice: $'
@@ -63,6 +67,21 @@ MSG_PERIOD      DB '.',13,10,'$'
 MSG_PAUSE       DB 13,10,'Press any key to return to menu...$'
 MSG_EXIT        DB 13,10,'Exiting Parking System. Goodbye!',13,10,'$'
 
+; slot map labels
+MAP_TITLE       DB '                 LIVE PARKING LOT SLOT MAP',13,10,'$'
+COL_HEADINGS    DB 'SLOT  STATUS      TICKET  PLATE/OWNER   TYPE        ENTRY',13,10,'$'
+TXT_VACANT      DB '   [VACANT]    ----    ------------  ----------  --:--',13,10,'$'
+TXT_OCCUPIED    DB '   [OCCUPIED]  $'
+TXT_MOTO        DB 'Motorcycle$'
+TXT_SEDAN       DB 'Sedan/Car $'
+TXT_SUV         DB 'SUV/Van   $'
+TWO_SPACES      DB '  $'
+FOUR_SPACES     DB '    $'
+TIME_END        DB ':00$'
+
+SUM_COUNT       DB 'Current Lot Occupancy       ',COLON_CHAR,' $'
+SUM_CAPACITY    DB ' / 10 slots occupied',13,10,'$'
+
 .CODE
 ; main menu
 MAIN PROC
@@ -83,6 +102,8 @@ MENU_RETRY:
     JC MENU_INVALID
     CMP AX, 1
     JE CALL_ENTRY
+    CMP AX, 3
+    JE CALL_MAP
     CMP AX, 6
     JE EXIT_PROGRAM
 
@@ -93,6 +114,10 @@ MENU_INVALID:
 
 CALL_ENTRY:
     CALL DO_ENTRY
+    JMP MENU_RETURN
+
+CALL_MAP:
+    CALL DO_SLOT_MAP
 
 MENU_RETURN:
     CALL PAUSE_KEY
@@ -187,6 +212,26 @@ ENTRY_COPY:
     RET
 DO_ENTRY ENDP
 
+; live slot map
+DO_SLOT_MAP PROC
+    LEA DX, MAP_TITLE
+    CALL SHOW_TITLE
+    CALL PRINT_COLUMNS
+    XOR SI, SI
+    XOR DI, DI
+MAP_LOOP:
+    CALL PRINT_SLOT
+    INC SI
+    ADD DI, 2
+    CMP SI, MAX_SLOTS
+    JB MAP_LOOP
+
+    LEA DX, LINE_EQ
+    CALL PRINT_STR
+    CALL PRINT_OCCUPANCY
+    RET
+DO_SLOT_MAP ENDP
+
 ; ticket lookup
 FIND_TICKET PROC
     XOR SI, SI
@@ -219,6 +264,79 @@ PLATE_OFFSET PROC
     MOV BX, AX
     RET
 PLATE_OFFSET ENDP
+
+; slot map display
+PRINT_COLUMNS PROC
+    LEA DX, COL_HEADINGS
+    CALL PRINT_STR
+    LEA DX, LINE_DASH
+    CALL PRINT_STR
+    RET
+PRINT_COLUMNS ENDP
+
+PRINT_SLOT PROC
+    MOV DL, ' '
+    CALL PRINT_CHAR
+    MOV AX, SI
+    INC AX
+    CALL PRINT_TWO
+    CMP TICKET_IDS[DI], 0
+    JNE SLOT_ACTIVE
+    LEA DX, TXT_VACANT
+    CALL PRINT_STR
+    RET
+SLOT_ACTIVE:
+    LEA DX, TXT_OCCUPIED
+    CALL PRINT_STR
+    MOV AX, TICKET_IDS[DI]
+    CALL PRINT_UINT16
+    LEA DX, FOUR_SPACES
+    CALL PRINT_STR
+    CALL PRINT_PLATE
+    LEA DX, TWO_SPACES
+    CALL PRINT_STR
+    CALL PRINT_TYPE
+    LEA DX, TWO_SPACES
+    CALL PRINT_STR
+    MOV AL, ENTRY_HOUR[SI]
+    CALL PRINT_TIME
+    CALL PRINT_NEWLINE
+    RET
+PRINT_SLOT ENDP
+
+PRINT_TYPE PROC
+    LEA DX, TXT_MOTO
+    CMP VEH_TYPE[SI], 1
+    JE TYPE_READY
+    LEA DX, TXT_SEDAN
+    CMP VEH_TYPE[SI], 2
+    JE TYPE_READY
+    LEA DX, TXT_SUV
+TYPE_READY:
+    CALL PRINT_STR
+    RET
+PRINT_TYPE ENDP
+
+PRINT_PLATE PROC
+    CALL PLATE_OFFSET
+    MOV CX, PLATE_SIZE
+PLATE_LOOP:
+    MOV DL, PLATE_STRS[BX]
+    CALL PRINT_CHAR
+    INC BX
+    LOOP PLATE_LOOP
+    RET
+PRINT_PLATE ENDP
+
+PRINT_OCCUPANCY PROC
+    LEA DX, SUM_COUNT
+    CALL PRINT_STR
+    MOV AX, OCCUPIED_SLOTS
+    CALL PRINT_UINT16
+    LEA DX, SUM_CAPACITY
+    CALL PRINT_STR
+    RET
+PRINT_OCCUPANCY ENDP
 
 ; entry validation
 READ_TICKET PROC
@@ -409,6 +527,18 @@ CLEAR_SCREEN PROC
     RET
 CLEAR_SCREEN ENDP
 
+SHOW_TITLE PROC
+    CALL CLEAR_SCREEN
+    PUSH DX
+    LEA DX, LINE_EQ
+    CALL PRINT_STR
+    POP DX
+    CALL PRINT_STR
+    LEA DX, LINE_EQ
+    CALL PRINT_STR
+    RET
+SHOW_TITLE ENDP
+
 PRINT_STR PROC
     PUSH AX
     MOV AH, 09H
@@ -432,6 +562,27 @@ PRINT_NEWLINE PROC
     POP DX
     RET
 PRINT_NEWLINE ENDP
+
+PRINT_TIME PROC
+    CALL PRINT_TWO
+    LEA DX, TIME_END
+    CALL PRINT_STR
+    RET
+PRINT_TIME ENDP
+
+PRINT_TWO PROC
+    PUSH AX
+    PUSH DX
+    AAM
+    ADD AX, 3030H
+    MOV DL, AH
+    CALL PRINT_CHAR
+    MOV DL, AL
+    CALL PRINT_CHAR
+    POP DX
+    POP AX
+    RET
+PRINT_TWO ENDP
 
 ; number formatting
 PRINT_UINT16 PROC
