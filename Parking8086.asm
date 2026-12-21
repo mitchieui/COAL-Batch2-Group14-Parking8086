@@ -81,7 +81,8 @@ PR_EXIT         DB 'Enter Exit Hour (0-23): $'
 
 ERR_MENU        DB '[ERR] Choose a number from 1 to 6.',13,10,'$'
 ERR_FULL        DB '[ERR] Parking lot is full (10/10 slots occupied).',13,10,'$'
-ERR_ID          DB '[ERR] Enter a 4-digit ID from 1001 to 9999.',13,10,'$'
+ERR_ID          DB '[ERR] Enter a 4-digit ID using digits only.',13,10,'$'
+ERR_ID_RANGE    DB '[ERR] Ticket ID must be from 1001 to 9999.',13,10,'$'
 ERR_DUP         DB '[ERR] This Ticket ID is already active.',13,10,'$'
 ERR_PLATE       DB '[ERR] Enter 1-12 printable characters, not just spaces.',13,10,'$'
 ERR_TYPE        DB '[ERR] Choose vehicle type 1, 2 or 3.',13,10,'$'
@@ -651,12 +652,18 @@ ID_RETRY:
     MOV BL, 4
     CALL READ_UINT16
     JC ID_INVALID
+    CMP IN_LEN, BL              ; READ_UINT16 checks the maximum, require all four
+    JNE ID_INVALID
     CMP AX, MIN_ID
-    JB ID_INVALID
+    JB ID_RANGE
     CMP AX, MAX_ID
     JBE ID_VALID
+ID_RANGE:
+    LEA DX, ERR_ID_RANGE
+    JMP ID_RETRY_MSG
 ID_INVALID:
     LEA DX, ERR_ID
+ID_RETRY_MSG:
     CALL PRINT_STR
     JMP ID_RETRY
 ID_VALID:
