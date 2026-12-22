@@ -1,146 +1,119 @@
 # 8086 Parking Lot Ticketing & Fee Calculator
 
-## 👥 Members (BSCS 3-2 [BATCH 2])
+An Intel 8086 assembly program for **emu8086** that manages a 10-slot parking lot. It issues tickets, tracks occupied slots, calculates fees at checkout, and reports revenue for the current session.
 
-| Name | Role / Contribution |
-| :--- | :--- |
-| Antolin, Anicah Kim | *Ticket Search & Checkout and Fees Logic* |
-|Bon, Armon Andrei  | *Ticket Validation and Receipt and Program Loop* |
-| Montales, Mitch  | *Vehicle Entry & Slot Map Subroutines* |
+## BSCS 3-2 · Batch 2 · Group 14
 
----
+| Member | Contribution |
+| --- | --- |
+| Antolin, Anicah Kim | Ticket search, checkout, and fee calculation |
+| Bon, Armon Andrei | Ticket validation, receipt, and program loop |
+| Montales, Mitch | Vehicle entry and slot map subroutines |
 
-A console-based Parking Lot Ticketing & Fee Calculator written in **Intel 8086 Assembly Language** for the **emu8086 Microprocessor Emulator**. This system manages vehicle entries, slot occupancy, vehicle classification rates, elapsed parking duration calculations, overnight surcharges, and daily revenue reporting entirely in memory using low-level x86 instructions and DOS/BIOS interrupts.
+## How to run
 
+1. Open [Parking8086.asm](Parking8086.asm) in **emu8086**. [Parking8086.txt](Parking8086.txt) is an identical plain-text copy for reading or submission.
+2. Select **Emulate** (`F5`), then **Run**.
+3. Enter a menu number and press **Enter**. After viewing a result, press any key to return to the menu.
 
-## Features
+Each run starts with an empty lot and zero totals. All records stay in memory until the program exits. The daily summary covers one run, even if a checkout crosses midnight.
 
-The program runs a continuous main menu supporting the following operations:
+## Main menu
 
-1. **Log Vehicle Entry (Issue Parking Ticket)**
-   - Verifies available capacity (maximum of 10 slots) and rejects entry if the lot is full.
-   - Uses a **First-Empty Search** algorithm (`TICKET_IDS[DI] == 0`) to immediately reuse vacated slots.
-   - Captures Ticket ID (4-digit integer `1001-9999`), Plate Number/Owner (up to 11–12 characters), Vehicle Type, and Entry Hour (`0-23`).
-   - Validates against duplicate active Ticket IDs and invalid hour inputs.
+| Choice | Action | What happens |
+| --- | --- | --- |
+| `1` | Log vehicle entry | Assigns the first vacant slot and issues a ticket. A full lot rejects new entries. |
+| `2` | Check out a vehicle | Looks up the ticket, asks for the exit hour, prints a receipt with the slot number, records the fee, and frees the slot. |
+| `3` | View the slot map | Shows slots `01`–`10`, their status, the details of each parked vehicle, and current occupancy. |
+| `4` | Search by ticket ID | Shows the active ticket and its slot without checking out the vehicle. |
+| `5` | View the daily summary | Shows current occupancy, total entries, entries by vehicle type, and revenue collected at checkout. |
+| `6` | Exit | Ends the session and returns to DOS. |
 
-2. **Process Vehicle Exit & Fee Calculation (Checkout)**
-   - Looks up an active parked vehicle by Ticket ID and prompts for the Exit Hour (`0-23`).
-   - Calculates elapsed hours for both same-day and overnight stays.
-   - Generates a detailed parking receipt, frees the slot, decrements occupancy, and adds the fee to daily revenue.
+### Input and controls
 
-3. **View Live Parking Lot Slot Map & Occupancy**
-   - Displays all 10 slots (`Slot 01` to `Slot 10`), showing `[VACANT]` or `[OCCUPIED]` status along with Ticket ID, Plate Number, Vehicle Type, and Entry Hour.
+- **Ticket ID** must be four digits from `1001` to `9999`. An active ID cannot be issued twice. Checkout makes it available again.
+- **Plate or owner** accepts 1–12 printable ASCII characters, including at least one non-space character.
+- **Entry and exit hours** accept whole hours from `0` to `23`. Both `9` and `09` mean 9 AM.
+- **Backspace** erases one character. **Esc** clears the current field.
+- At any **ticket ID** prompt, enter a single `0` and press **Enter** to return directly to the menu. This cancels entry, checkout, or search without changing any records.
 
-4. **Search Parked Vehicle**
-   - Searches by Ticket ID and displays the assigned slot, vehicle type, entry time, and current status without checking the vehicle out.
+## Parking fees
 
-5. **View Daily Parking Summary Report**
-   - Shows current lot occupancy (`X/10`), total vehicles served today, breakdown by vehicle category (Motorcycles, Sedans, SUVs), and Total Daily Revenue.
+| Code | Vehicle type | Hourly rate |
+| --- | --- | ---: |
+| `1` | Motorcycle | 30 |
+| `2` | Sedan / Car | 50 |
+| `3` | SUV / Van | 80 |
 
-6. **Exit Program**
-   - Cleanly terminates execution and returns control to DOS (`INT 21h, AH=4Ch`).
+**Total fee = billable hours × hourly rate + surcharge**
 
-## Rate & Fee Structure
+For a same-day stay, subtract the entry hour from the exit hour. Matching hours incur a one-hour minimum. An earlier exit hour means the vehicle stayed overnight, so the duration is `24 − entry hour + exit hour`.
 
-| Vehicle Type | Selection Code | Hourly Rate |
-| :--- | :--- | :--- |
-| **Motorcycle** | `1` | 30 / hr |
-| **Sedan / Car** | `2` | 50 / hr |
-| **SUV / Van** | `3` | 80 / hr |
+The program adds **150 once** for an overnight stay or a stay longer than eight hours, even when both conditions apply.
 
-### Duration & Surcharge Rules
+| Stay | Billable hours | Surcharge | Total |
+| --- | ---: | ---: | ---: |
+| Motorcycle, 09:00 to 09:00 | 1 | 0 | 30 |
+| Sedan, 09:00 to 17:00 | 8 | 0 | 400 |
+| Sedan, 09:00 to 18:00 | 9 | 150 | 600 |
+| SUV, 22:00 to 04:00 | 6 | 150 | 630 |
 
-- **Same-Day Stay** ($\text{Exit Hour} \ge \text{Entry Hour}$):
-  $$\text{Elapsed Hours} = \text{Exit Hour} - \text{Entry Hour}$$
-  *(Minimum charge of 1 hour if elapsed time is 0)*
+## Sample session
 
-- **Overnight Stay** ($\text{Exit Hour} < \text{Entry Hour}$):
-  $$\text{Elapsed Hours} = (24 - \text{Entry Hour}) + \text{Exit Hour}$$
-
-- **Overnight / Extended Stay Surcharge**:
-  A flat surcharge of **150** is added if $\text{Elapsed Hours} > 8$ OR if the vehicle stayed overnight.
-
-- **Total Fee**:
-  $$\text{Total Fee} = (\text{Elapsed Hours} \times \text{Hourly Rate}) + \text{Surcharge}$$
-
-## Data Structures 
-
-All records are stored in the `.DATA` segment using parallel arrays indexed `0–9` (corresponding to Slots `1–10`):
-
-| Array / Variable | Definition | Purpose |
-| :--- | :--- | :--- |
-| `TICKET_IDS` | `DW 10 DUP(0)` | Stores active 16-bit Ticket IDs (`0` = vacant slot) |
-| `PLATE_STRS` | `DB 120 DUP('$')` | 10 slots $\times$ 12 bytes each (`Index * 12` offset) |
-| `VEH_TYPE` | `DB 10 DUP(0)` | Vehicle category (`1` = Moto, `2` = Sedan, `3` = SUV) |
-| `ENTRY_HOUR` | `DB 10 DUP(0)` | 24-hour entry timestamp (`0–23`) |
-| `HOURLY_RATES` | `DW 30, 50, 80` | Lookup table for Motorcycle, Sedan, and SUV rates |
-| `SLOT_MASK` | `DW 0` | Optional 16-bit bitmask (Bits `0–9`) tracking occupancy |
-| `TOTAL_REVENUE` | `DW 0` | Accumulator for total daily parking fees (`0–65535`) |
-
-## How to Run
-
-1. Open **emu8086 Microprocessor Emulator**.
-2. Load the `.asm` source file into the editor.
-3. Click **Emulate** (or press `F5`) to assemble and open the emulator window.
-4. Click **Run** to launch the console interface.
-5. Follow the on-screen menu prompts (`1`–`6`).
-
-## Sample Console Outputs
-
-### 1. Vehicle Entry
+Start with an empty lot and choose `1` to issue a ticket.
 
 ```text
-==================================================
-      8086 PARKING TICKETING & FEE SYSTEM
-==================================================
-[1] Log Vehicle Entry (Issue Ticket)
-[2] Process Vehicle Exit & Fee Checkout
-[3] View Live Parking Slot Map
-[4] Search Parked Vehicle by Ticket ID
-[5] View Daily Parking Summary
-[6] Exit Program
---------------------------------------------------
 Enter Choice: 1
 
-Enter Ticket ID (1001-9999): 4001
-Enter Plate Number (Max 11 chars): ABC-1234
-Select Vehicle Type [1-Moto, 2-Sedan, 3-SUV]: 2
-Enter Entry Hour (0-23): 9
-[OK] Ticket 4001 issued. Assigned to Slot 1.
+Enter Ticket ID (1001-9999, 0 for menu): 4002
+Enter Plate / Owner (1-12 chars): XYZ-9876
+Select Vehicle Type [1-Moto, 2-Sedan, 3-SUV]: 3
+Enter Entry Hour (0-23): 22
+[OK] Ticket 4002 issued. Assigned to Slot 1.
 ```
 
-### 2. Checkout (Overnight Stay Example)
+Choose `3` to view the slot map. The first two rows show the occupied slot and the next available slot.
 
 ```text
-Enter Choice: 2
-Enter Ticket ID (1001-9999): 4002
-Slot: 2 Plate: XYZ-9876 | Type: SUV | Entry: 22:00
+SLOT  STATUS      TICKET  PLATE/OWNER   TYPE        ENTRY
+-----------------------------------------------------------
+ 01   [OCCUPIED]  4002    XYZ-9876      SUV/Van     22:00
+ 02   [VACANT]    ----    ------------  ----------  --:--
+```
+
+Choose `2`, enter ticket `4002`, and enter `4` as the exit hour.
+
+```text
 Enter Exit Hour (0-23): 4
-
-                 PARKING RECEIPT
-Ticket ID       : 4002
-Plate Number    : XYZ-9876
-Vehicle Type    : SUV (80/hr)
-Duration        : 6 hrs (Overnight)
-Base Parking Fee: 480 (6 hrs x 80)
-Overnight Fee   : 150
-TOTAL FEE DUE   : 630
-==================================================
-[OK] Checkout complete. Slot 2 is now VACANT.
+---------------- PARKING RECEIPT | SLOT 01 ----------------
+Ticket ID         : 4002
+Plate / Owner     : XYZ-9876
+Vehicle Type      : SUV/Van     (80/hr)
+Entry to Exit     : 22:00 to 04:00
+Billable Hours    : 6
+Base Parking Fee  : 6 x 80 = 480
+Surcharge         : 150  (overnight)
+-----------------------------------------------------------
+TOTAL FEE DUE     : 630
+===========================================================
+[OK] Checkout complete. Slot 1 is now VACANT.
 ```
 
-### 3. Live Parking Lot Slot Map
+Choose `5` to confirm that occupancy is now **0/10**, the session has served **1 SUV**, and revenue is **630**.
 
-```text
-===========================================================
-                 LIVE PARKING LOT SLOT MAP
-===========================================================
-SLOT  STATUS      TICKET   PLATE      TYPE    ENTRY
-01    [OCCUPIED]  4003     MTO-551    Moto    11:00
-02    [VACANT]
-03    [OCCUPIED]  4004     DEF-7788   Sedan   13:00
-...
-10    [VACANT]
-===========================================================
-```
+## Data structures
 
+The program stores slot records in parallel arrays in the `.DATA` segment. Array indexes `0`–`9` correspond to slots `01`–`10`.
+
+| Variable | Declaration | Purpose |
+| --- | --- | --- |
+| `TICKET_IDS` | `DW 10 DUP(0)` | Active ticket IDs. A zero marks a vacant slot. |
+| `PLATE_STRS` | `DB 120 DUP(' ')` | Ten 12-byte fields padded with spaces. Each starts at `index × 12`. |
+| `VEH_TYPE` | `DB 10 DUP(0)` | Vehicle code for each slot. |
+| `ENTRY_HOUR` | `DB 10 DUP(0)` | Entry hour for each slot. |
+| `HOURLY_RATES` | `DW 30, 50, 80` | Hourly rates in vehicle code order. |
+| `OCCUPIED_SLOTS` | `DW 0` | Current number of parked vehicles. |
+| `VEHICLES_SERVED` | `DW 0` | All successful entries, including vehicles still parked. |
+| `TYPE_COUNT` | `DW 0, 0, 0` | Entry counts for motorcycles, sedans, and SUVs. |
+| `TOTAL_REVENUE` | `DW 0` | Low 16 bits of the 32-bit revenue total. |
+| `REVENUE_HI` | `DW 0` | High 16 bits of the same total, updated on carry. |
